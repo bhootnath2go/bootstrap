@@ -27,12 +27,27 @@ describe('Prose heading spacing', () => {
   const top = element => element.getBoundingClientRect().top
   const bottom = element => element.getBoundingClientRect().bottom
   const gapBelow = (heading, next) => top(next) - bottom(heading)
+  // Run the callback at every width. A failure at one width is recorded and does
+  // not stop the next width, so one report names every failing width.
   const forEachWidth = async callback => {
+    const failures = []
+
     for (const width of WIDTHS) {
       // eslint-disable-next-line no-await-in-loop
       await page.viewport(width, 900)
-      callback(width)
+
+      const check = (label, assertion) => {
+        try {
+          assertion()
+        } catch (error) {
+          failures.push(`${width}px ${label}: ${error.message}`)
+        }
+      }
+
+      check('', () => callback(check))
     }
+
+    expect(failures).toEqual([])
   }
 
   it('TD-1: Nested heading does not overlap the next content', async () => {
@@ -44,11 +59,13 @@ describe('Prose heading spacing', () => {
       '</div>'
     ].join(''))
 
-    await forEachWidth(() => {
+    await forEachWidth(check => {
       for (const id of ['nested', 'deep']) {
-        const gap = gapBelow(fixture.querySelector(`#${id}`), fixture.querySelector(`#${id}-next`))
+        check(id, () => {
+          const gap = gapBelow(fixture.querySelector(`#${id}`), fixture.querySelector(`#${id}-next`))
 
-        expect(gap).toBeGreaterThanOrEqual(0)
+          expect(gap).toBeGreaterThanOrEqual(0)
+        })
       }
     })
   })
@@ -62,9 +79,40 @@ describe('Prose heading spacing', () => {
       '</div>'
     ].join(''))
 
-    await forEachWidth(() => {
+    await forEachWidth(check => {
       for (const id of ['nested', 'deep']) {
-        expect(px(getComputedStyle(fixture.querySelector(`#${id}`)).marginBottom)).toBeGreaterThanOrEqual(0)
+        check(id, () => {
+          expect(px(getComputedStyle(fixture.querySelector(`#${id}`)).marginBottom)).toBeGreaterThanOrEqual(0)
+        })
+      }
+    })
+  })
+
+  it('TD-9: Issue markup leaves space below each nested heading', async () => {
+    const wrappers = {
+      blockquote: inner => `<blockquote>${inner}</blockquote>`,
+      details: inner => `<details open>${inner}</details>`,
+      li: inner => `<ul><li>${inner}</li></ul>`,
+      dd: inner => `<dl><dt>Term</dt><dd>${inner}</dd></dl>`,
+      figure: inner => `<figure>${inner}</figure>`,
+      div: inner => `<div>${inner}</div>`
+    }
+    const inner = name => `<h2 id="${name}">Heading</h2><p id="${name}-next">After</p>`
+
+    render([
+      '<div class="prose">',
+      '<p>Intro</p>',
+      ...Object.entries(wrappers).map(([name, wrap]) => wrap(inner(name))),
+      '</div>'
+    ].join(''))
+
+    await forEachWidth(check => {
+      for (const name of Object.keys(wrappers)) {
+        check(name, () => {
+          const gap = gapBelow(fixture.querySelector(`#${name}`), fixture.querySelector(`#${name}-next`))
+
+          expect(gap).toBeGreaterThan(0)
+        })
       }
     })
   })
